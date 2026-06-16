@@ -1,4 +1,5 @@
 # docs and experiment results can be found at https://docs.cleanrl.dev/rl-algorithms/ppo/#ppo_continuous_actionpy
+import math
 import os
 import random
 import time
@@ -8,6 +9,7 @@ import gymnasium as gym
 import numpy as np
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 import torch.optim as optim
 import tyro
 from torch.distributions.normal import Normal
@@ -64,6 +66,10 @@ class Args:
     """the discount factor gamma"""
     gae_lambda: float = 0.95
     """the lambda for the general advantage estimation"""
+    bootstrap_gae: bool = True
+    """whether to bootstrap GAE across truncated episodes"""
+    log_std_min: float = -5.0
+    """the minimum log standard deviation"""
     num_minibatches: int = 32
     """the number of mini-batches"""
     update_epochs: int = 10
@@ -115,37 +121,56 @@ def make_env(env_id, idx, capture_video, run_name, gamma):
     return thunk
 
 
+def get_final_observation(infos, idx):
+    if "final_obs" in infos:
+        return infos["final_obs"][idx]
+    if "final_observation" in infos:
+        return infos["final_observation"][idx]
+    raise KeyError("bootstrap_gae=True requires final_obs or final_observation in infos for truncated episodes")
+
+
 def layer_init(layer, std=np.sqrt(2), bias_const=0.0):
     torch.nn.init.orthogonal_(layer.weight, std)
     torch.nn.init.constant_(layer.bias, bias_const)
     return layer
 
 
+# Overwritten at runtime from the environment action scale.
+LOG_STD_MAX = 2.0
+LOG_STD_MIN = -5.0
+
+
 class Agent(nn.Module):
     def __init__(self, envs):
         super().__init__()
+        obs_dim = np.array(envs.single_observation_space.shape).prod()
+        action_dim = np.prod(envs.single_action_space.shape)
         self.critic = nn.Sequential(
-            layer_init(nn.Linear(np.array(envs.single_observation_space.shape).prod(), 64)),
+            layer_init(nn.Linear(obs_dim, 64)),
             nn.Tanh(),
             layer_init(nn.Linear(64, 64)),
             nn.Tanh(),
             layer_init(nn.Linear(64, 1), std=1.0),
         )
-        self.actor_mean = nn.Sequential(
-            layer_init(nn.Linear(np.array(envs.single_observation_space.shape).prod(), 64)),
-            nn.Tanh(),
-            layer_init(nn.Linear(64, 64)),
-            nn.Tanh(),
-            layer_init(nn.Linear(64, np.prod(envs.single_action_space.shape)), std=0.01),
-        )
-        self.actor_logstd = nn.Parameter(torch.zeros(1, np.prod(envs.single_action_space.shape)))
+        self.fc1 = nn.Linear(obs_dim, 256)
+        self.fc2 = nn.Linear(256, 256)
+        self.fc_mean = nn.Linear(256, action_dim)
+        self.fc_logstd = nn.Linear(256, action_dim)
 
     def get_value(self, x):
         return self.critic(x)
 
+    def forward(self, x):
+        x = F.relu(self.fc1(x))
+        x = F.relu(self.fc2(x))
+        action_mean = self.fc_mean(x)
+        action_logstd = self.fc_logstd(x)
+        action_logstd = torch.tanh(action_logstd)
+        action_logstd = LOG_STD_MIN + 0.5 * (LOG_STD_MAX - LOG_STD_MIN) * (action_logstd + 1)
+        return action_mean, action_logstd
+
     def get_action_and_value(self, x, action=None):
-        action_mean = self.actor_mean(x)
-        action_logstd = self.actor_logstd.expand_as(action_mean)
+        action_mean, action_logstd = self(x)
         action_std = torch.exp(action_logstd)
         probs = Normal(action_mean, action_std)
         if action is None:
@@ -192,6 +217,18 @@ if __name__ == "__main__":
     )
     assert isinstance(envs.single_action_space, gym.spaces.Box), "only continuous action space is supported"
 
+    raw_env = gym.make(args.env_id)
+    action_high = float(raw_env.action_space.high[0])
+    action_low = float(raw_env.action_space.low[0])
+    raw_env.close()
+    action_scale = (action_high - action_low) / 2.0
+    if not np.isfinite(action_scale) or action_scale <= 0:
+        raise ValueError(f"invalid action scale derived from action bounds: low={action_low}, high={action_high}")
+    LOG_STD_MAX = math.log(0.8 * action_scale)
+    LOG_STD_MIN = args.log_std_min
+    if LOG_STD_MIN >= LOG_STD_MAX:
+        raise ValueError(f"log_std_min must be less than LOG_STD_MAX={LOG_STD_MAX:.4f}; got {LOG_STD_MIN}")
+
     agent = Agent(envs).to(device)
     optimizer = optim.Adam(agent.parameters(), lr=args.learning_rate, eps=1e-5)
 
@@ -202,6 +239,9 @@ if __name__ == "__main__":
     rewards = torch.zeros((args.num_steps, args.num_envs)).to(device)
     dones = torch.zeros((args.num_steps, args.num_envs)).to(device)
     values = torch.zeros((args.num_steps, args.num_envs)).to(device)
+    next_observations = torch.zeros((args.num_steps, args.num_envs) + envs.single_observation_space.shape).to(device)
+    next_dones = torch.zeros((args.num_steps, args.num_envs)).to(device)
+    next_terminations = torch.zeros((args.num_steps, args.num_envs)).to(device)
 
     # TRY NOT TO MODIFY: start the game
     global_step = 0
@@ -231,10 +271,18 @@ if __name__ == "__main__":
             logprobs[step] = logprob
 
             # TRY NOT TO MODIFY: execute the game and log data.
-            next_obs, reward, terminations, truncations, infos = envs.step(action.cpu().numpy())
-            next_done = np.logical_or(terminations, truncations)
+            next_obs_np, reward, terminations, truncations, infos = envs.step(action.cpu().numpy())
+            next_done_np = np.logical_or(terminations, truncations)
+            real_next_obs = np.array(next_obs_np, copy=True)
+            if args.bootstrap_gae:
+                for idx, trunc in enumerate(truncations):
+                    if trunc:
+                        real_next_obs[idx] = get_final_observation(infos, idx)
+                next_observations[step] = torch.Tensor(real_next_obs).to(device)
+                next_terminations[step] = torch.Tensor(terminations).to(device)
+                next_dones[step] = torch.Tensor(next_done_np).to(device)
             rewards[step] = torch.tensor(reward).to(device).view(-1)
-            next_obs, next_done = torch.Tensor(next_obs).to(device), torch.Tensor(next_done).to(device)
+            next_obs, next_done = torch.Tensor(next_obs_np).to(device), torch.Tensor(next_done_np).to(device)
 
             if "final_info" in infos:
                 episodes_over = np.nonzero(infos["final_info"]["_episode"])[0]
@@ -256,18 +304,26 @@ if __name__ == "__main__":
 
         # bootstrap value if not done
         with torch.no_grad():
-            next_value = agent.get_value(next_obs).reshape(1, -1)
             advantages = torch.zeros_like(rewards).to(device)
             lastgaelam = 0
-            for t in reversed(range(args.num_steps)):
-                if t == args.num_steps - 1:
-                    nextnonterminal = 1.0 - next_done
-                    nextvalues = next_value
-                else:
-                    nextnonterminal = 1.0 - dones[t + 1]
-                    nextvalues = values[t + 1]
-                delta = rewards[t] + args.gamma * nextvalues * nextnonterminal - values[t]
-                advantages[t] = lastgaelam = delta + args.gamma * args.gae_lambda * nextnonterminal * lastgaelam
+            if args.bootstrap_gae:
+                for t in reversed(range(args.num_steps)):
+                    nextvalues = agent.get_value(next_observations[t]).reshape(-1)
+                    nextnonterminated = 1.0 - next_terminations[t]
+                    nextnonterminal = 1.0 - next_dones[t]
+                    delta = rewards[t] + args.gamma * nextvalues * nextnonterminated - values[t]
+                    advantages[t] = lastgaelam = delta + args.gamma * args.gae_lambda * nextnonterminal * lastgaelam
+            else:
+                next_value = agent.get_value(next_obs).reshape(1, -1)
+                for t in reversed(range(args.num_steps)):
+                    if t == args.num_steps - 1:
+                        nextnonterminal = 1.0 - next_done
+                        nextvalues = next_value
+                    else:
+                        nextnonterminal = 1.0 - dones[t + 1]
+                        nextvalues = values[t + 1]
+                    delta = rewards[t] + args.gamma * nextvalues * nextnonterminal - values[t]
+                    advantages[t] = lastgaelam = delta + args.gamma * args.gae_lambda * nextnonterminal * lastgaelam
             returns = advantages + values
 
         # flatten the batch
