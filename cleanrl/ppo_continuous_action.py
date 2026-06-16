@@ -32,7 +32,7 @@ class Args:
     """if toggled, `torch.backends.cudnn.deterministic=False`"""
     cuda: bool = True
     """if toggled, cuda will be enabled by default"""
-    track: bool = False
+    track: bool = True
     """if toggled, this experiment will be tracked with Weights and Biases"""
     wandb_project_name: str = "cleanRL"
     """the wandb's project name"""
@@ -48,7 +48,7 @@ class Args:
     """the user or org name of the model repository from the Hugging Face Hub"""
 
     # Algorithm specific arguments
-    env_id: str = "HalfCheetah-v4"
+    env_id: str = "HalfCheetah-v5"
     """the id of the environment"""
     total_timesteps: int = 1000000
     """total timesteps of the experiments"""
@@ -209,6 +209,7 @@ if __name__ == "__main__":
     next_obs, _ = envs.reset(seed=args.seed)
     next_obs = torch.Tensor(next_obs).to(device)
     next_done = torch.zeros(args.num_envs).to(device)
+    running_reward = None
 
     for iteration in range(1, args.num_iterations + 1):
         # Annealing the rate if instructed to do so.
@@ -240,8 +241,17 @@ if __name__ == "__main__":
                 episodic_returns = infos["final_info"]["episode"]["r"][episodes_over]
                 episodic_lengths = infos["final_info"]["episode"]["l"][episodes_over]
                 for episodic_return, episodic_length in zip(episodic_returns, episodic_lengths):
-                    print(f"global_step={global_step}, episodic_return={episodic_return}")
+                    running_reward = (
+                        episodic_return
+                        if running_reward is None
+                        else 0.05 * episodic_return + 0.95 * running_reward
+                    )
+                    print(
+                        f"global_step={global_step}, episodic_return={episodic_return}, "
+                        f"running_reward={running_reward}"
+                    )
                     writer.add_scalar("charts/episodic_return", episodic_return, global_step)
+                    writer.add_scalar("charts/running_reward", running_reward, global_step)
                     writer.add_scalar("charts/episodic_length", episodic_length, global_step)
 
         # bootstrap value if not done
