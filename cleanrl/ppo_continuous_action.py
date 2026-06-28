@@ -9,7 +9,6 @@ import gymnasium as gym
 import numpy as np
 import torch
 import torch.nn as nn
-import torch.nn.functional as F
 import torch.optim as optim
 import tyro
 from torch.distributions.normal import Normal
@@ -40,6 +39,12 @@ class Args:
     """the wandb's project name"""
     wandb_entity: str = None
     """the entity (team) of wandb's project"""
+    wandb_group: str = ""
+    """the wandb group name"""
+    config_path: str = ""
+    """path to the sweep config used for this run"""
+    log_dir: str = "runs"
+    """the directory to write tensorboard logs and saved models"""
     capture_video: bool = False
     """whether to capture videos of the agent performances (check out `videos` folder)"""
     save_model: bool = False
@@ -68,6 +73,8 @@ class Args:
     """the lambda for the general advantage estimation"""
     bootstrap_gae: bool = True
     """whether to bootstrap GAE across truncated episodes"""
+    state_dependent_log_std: bool = True
+    """whether the policy log standard deviation depends on the observation"""
     log_std_min: float = -5.0
     """the minimum log standard deviation"""
     num_minibatches: int = 32
@@ -141,8 +148,9 @@ LOG_STD_MIN = -5.0
 
 
 class Agent(nn.Module):
-    def __init__(self, envs):
+    def __init__(self, envs, state_dependent_log_std=True):
         super().__init__()
+        self.state_dependent_log_std = state_dependent_log_std
         obs_dim = np.array(envs.single_observation_space.shape).prod()
         action_dim = np.prod(envs.single_action_space.shape)
         self.critic = nn.Sequential(
@@ -152,21 +160,30 @@ class Agent(nn.Module):
             nn.Tanh(),
             layer_init(nn.Linear(64, 1), std=1.0),
         )
-        self.fc1 = nn.Linear(obs_dim, 256)
-        self.fc2 = nn.Linear(256, 256)
-        self.fc_mean = nn.Linear(256, action_dim)
-        self.fc_logstd = nn.Linear(256, action_dim)
+        self.actor_mean = nn.Sequential(
+            layer_init(nn.Linear(obs_dim, 64)),
+            nn.Tanh(),
+            layer_init(nn.Linear(64, 64)),
+            nn.Tanh(),
+        )
+        self.actor = layer_init(nn.Linear(64, action_dim), std=0.01)
+        if self.state_dependent_log_std:
+            self.actor_logstd = nn.Linear(64, action_dim)
+        else:
+            self.actor_logstd = nn.Parameter(torch.zeros(1, action_dim))
 
     def get_value(self, x):
         return self.critic(x)
 
     def forward(self, x):
-        x = F.relu(self.fc1(x))
-        x = F.relu(self.fc2(x))
-        action_mean = self.fc_mean(x)
-        action_logstd = self.fc_logstd(x)
-        action_logstd = torch.tanh(action_logstd)
-        action_logstd = LOG_STD_MIN + 0.5 * (LOG_STD_MAX - LOG_STD_MIN) * (action_logstd + 1)
+        hidden = self.actor_mean(x)
+        action_mean = self.actor(hidden)
+        if self.state_dependent_log_std:
+            action_logstd = self.actor_logstd(hidden)
+            action_logstd = torch.tanh(action_logstd)
+            action_logstd = LOG_STD_MIN + 0.5 * (LOG_STD_MAX - LOG_STD_MIN) * (action_logstd + 1)
+        else:
+            action_logstd = self.actor_logstd.expand_as(action_mean)
         return action_mean, action_logstd
 
     def get_action_and_value(self, x, action=None):
@@ -184,6 +201,7 @@ if __name__ == "__main__":
     args.minibatch_size = int(args.batch_size // args.num_minibatches)
     args.num_iterations = args.total_timesteps // args.batch_size
     run_name = f"{args.env_id}__{args.exp_name}__{args.seed}__{int(time.time())}"
+    run_dir = os.path.join(args.log_dir, run_name)
     if args.track:
         import wandb
 
@@ -193,10 +211,11 @@ if __name__ == "__main__":
             sync_tensorboard=True,
             config=vars(args),
             name=run_name,
+            group=args.wandb_group or None,
             monitor_gym=True,
             save_code=True,
         )
-    writer = SummaryWriter(f"runs/{run_name}")
+    writer = SummaryWriter(run_dir)
     writer.add_text(
         "hyperparameters",
         "|param|value|\n|-|-|\n%s" % ("\n".join([f"|{key}|{value}|" for key, value in vars(args).items()])),
@@ -226,10 +245,10 @@ if __name__ == "__main__":
         raise ValueError(f"invalid action scale derived from action bounds: low={action_low}, high={action_high}")
     LOG_STD_MAX = math.log(0.8 * action_scale)
     LOG_STD_MIN = args.log_std_min
-    if LOG_STD_MIN >= LOG_STD_MAX:
+    if args.state_dependent_log_std and LOG_STD_MIN >= LOG_STD_MAX:
         raise ValueError(f"log_std_min must be less than LOG_STD_MAX={LOG_STD_MAX:.4f}; got {LOG_STD_MIN}")
 
-    agent = Agent(envs).to(device)
+    agent = Agent(envs, state_dependent_log_std=args.state_dependent_log_std).to(device)
     optimizer = optim.Adam(agent.parameters(), lr=args.learning_rate, eps=1e-5)
 
     # ALGO Logic: Storage setup
@@ -405,7 +424,7 @@ if __name__ == "__main__":
         writer.add_scalar("charts/SPS", int(global_step / (time.time() - start_time)), global_step)
 
     if args.save_model:
-        model_path = f"runs/{run_name}/{args.exp_name}.cleanrl_model"
+        model_path = os.path.join(run_dir, f"{args.exp_name}.cleanrl_model")
         torch.save(agent.state_dict(), model_path)
         print(f"model saved to {model_path}")
         from cleanrl_utils.evals.ppo_eval import evaluate
@@ -428,7 +447,7 @@ if __name__ == "__main__":
 
             repo_name = f"{args.env_id}-{args.exp_name}-seed{args.seed}"
             repo_id = f"{args.hf_entity}/{repo_name}" if args.hf_entity else repo_name
-            push_to_hub(args, episodic_returns, repo_id, "PPO", f"runs/{run_name}", f"videos/{run_name}-eval")
+            push_to_hub(args, episodic_returns, repo_id, "PPO", run_dir, f"videos/{run_name}-eval")
 
     envs.close()
     writer.close()

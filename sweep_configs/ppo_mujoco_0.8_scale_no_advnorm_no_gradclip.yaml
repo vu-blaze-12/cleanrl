@@ -1,0 +1,52 @@
+description: ppo_mujoco_0.8_scale - no advantage normalization, no grad clipping; sweep clip_coef x log_std_min on 6 MuJoCo envs x 20 seeds
+
+# Training script to run (relative to repo root)
+program: cleanrl/ppo_continuous_action.py
+
+mail_user: ""
+mail_type: "BEGIN,END,FAIL"
+
+parameters:
+  # 6 MuJoCo v5 continuous control envs (exclude Pusher and InvertedPendulum)
+  env_id:
+    values:
+      - "Ant-v5"
+      - "HalfCheetah-v5"
+      - "Hopper-v5"
+      - "Walker2d-v5"
+      - "Humanoid-v5"
+      - "HumanoidStandup-v5"
+
+  seed:
+    values: [5, 6, 10, 11, 15, 16, 20, 21, 25, 26, 30, 31, 35, 36, 40, 41, 45, 46, 50, 51]
+
+  # Turn off advantage normalization and effectively disable gradient clipping.
+  norm_adv:
+    values: [false]
+  max_grad_norm:
+    values: [1_000_000_000.0]
+
+  # Swept knobs supported by cleanrl/ppo_continuous_action.py.
+  state_dependent_log_std:
+    values: [true]
+  clip_coef:
+    values: [0.2, 0.5, 0.8]
+  log_std_min:
+    values: [-5.0, -3.0, -1.0]
+
+  # Keep other key training defaults fixed/explicit for reproducibility.
+  learning_rate:
+    values: [2e-4]
+  anneal_lr:
+    values: [false]
+  clip_vloss:
+    values: [true]
+  wandb_project_name:
+    values: ["ppo_mujoco_0.8_scale_no_advnorm_no_gradclip"]
+
+constraints:
+  # HumanoidStandup-v5 has LOG_STD_MAX around -1.139 in state-dependent mode.
+  # The bounded log-std transform requires log_std_min < LOG_STD_MAX.
+  - env_id: "HumanoidStandup-v5"
+    state_dependent_log_std: true
+    log_std_min: -1.0

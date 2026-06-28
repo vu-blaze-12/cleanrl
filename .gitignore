@@ -1,6 +1,12 @@
 slurm
 .aim
 runs
+analysis_cache/
+sweep_commands/
+sweep_local/
+sweep_outputs/
+sweep_tensorboard/
+sweep_wandb/
 balance_bot.xml
 cleanrl/ppo_continuous_action_isaacgym/isaacgym/examples
 cleanrl/ppo_continuous_action_isaacgym/isaacgym/isaacgym

@@ -1,0 +1,47 @@
+description: rda_mujoco_0.8_scale — no advantage normalization, no grad clipping; sweep clip_coef x beta x rda_lambda on 6 MuJoCo envs x 20 seeds
+
+# Training script to run (relative to repo root)
+program: cleanrl/rda_mujoco_0.8_scale.py
+
+mail_user: ""
+mail_type: "BEGIN,END,FAIL"
+
+parameters:
+  # 6 MuJoCo v5 continuous control envs (exclude Pusher and InvertedPendulum)
+  env_id:
+    values:
+      - "Ant-v5"
+      - "HalfCheetah-v5"
+      - "Hopper-v5"
+      - "Walker2d-v5"
+      - "Humanoid-v5"
+      - "HumanoidStandup-v5"
+
+  seed:
+    values: [5, 6, 10, 11, 15, 16, 20, 21, 25, 26, 30, 31, 35, 36, 40, 41, 45, 46, 50, 51]
+
+  # Turn off advantage normalization and effectively disable gradient clipping.
+  norm_adv:
+    values: ["normalize"]
+  max_grad_norm:
+    values: [1_000_000_000.0]
+
+  # Swept knobs
+  clip_coef:
+    values: [0.1, 0.2, 0.3]
+  beta:
+    values: [0.5, 1, 2]
+  rda_lambda:
+    values: [0.01, 0.05, 0.1]
+
+  # Keep other key training defaults fixed/explicit for reproducibility.
+  hidden_dim:
+    values: [128]
+  learning_rate:
+    values: [2e-4]
+  anneal_lr:
+    values: [false]
+  clip_vloss:
+    values: [true]
+  wandb_project_name:
+    values: ["rda_mujoco_0.8_scale_no_advnorm_no_gradclip"]
