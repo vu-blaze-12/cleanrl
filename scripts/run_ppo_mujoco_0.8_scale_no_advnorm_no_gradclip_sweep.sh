@@ -25,6 +25,7 @@ GRES="${GRES:-}"
 GPUS_PER_NODE="${GPUS_PER_NODE:-}"
 MAX_PARALLEL_JOBS="${MAX_PARALLEL_JOBS:-0}"
 PYTHON_EXE="${PYTHON_EXE:-python}"
+SWEEP_YAML="${SWEEP_YAML:-sweep_configs/ppo_mujoco_0.8_scale_no_advnorm_no_gradclip.yaml}"
 if [[ -n "${GENERATOR_PYTHON:-}" ]]; then
   :
 elif command -v python >/dev/null 2>&1; then
@@ -56,7 +57,7 @@ else
 fi
 
 exec "${GENERATOR_PYTHON}" sweep_configs/make_sweep_sbatch.py \
-  --sweep_yaml sweep_configs/ppo_mujoco_0.8_scale_no_advnorm_no_gradclip.yaml \
+  --sweep_yaml "${SWEEP_YAML}" \
   --partition "${PARTITION}" \
   --account "${ACCOUNT}" \
   --gres "${GRES}" \

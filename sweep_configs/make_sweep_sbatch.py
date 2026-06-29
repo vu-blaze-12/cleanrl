@@ -410,6 +410,8 @@ def main():
     array_spec = f"1-{array_tasks}"
     if args.max_parallel_jobs > 0:
         array_spec += f"%{args.max_parallel_jobs}"
+    quoted_project = shlex.quote(args.project)
+    safe_project_slug = re.sub(r"[^A-Za-z0-9_.-]+", "_", args.project).strip("_") or "wandb_project"
     job_sync_block = f"""  # try to sync once, with jitter before all runs in this job
   sleep $((RANDOM % 300))   # 0-5 min random delay
   
@@ -422,7 +424,7 @@ def main():
     sleep $((RANDOM % 30))   # 0–30 seconds to dephase per-run syncs
   
     echo "[job-sync] syncing $rdir ..." >&2
-    if wandb sync --project {args.project} "$rdir" 2>&1; then
+    if wandb sync --project {quoted_project} "$rdir" 2>&1; then
       touch "$rdir/.synced"
       job_sync_ok=1
     else
@@ -435,7 +437,7 @@ def main():
     echo "[job-sync] no successful per-job sync; central syncer will handle this JOB/TASK/cfg" >&2
   fi
 """
-    sbatch_path = os.path.join(args.repo_dir, f"run_sweep_{args.project}_{args.sweep_id}.sbatch")
+    sbatch_path = os.path.join(args.repo_dir, f"run_sweep_{safe_project_slug}_{args.sweep_id}.sbatch")
     sbatch = """#!/bin/bash
 #SBATCH -o /dev/null
 #SBATCH -e {out_dir}/%A_%a.err
@@ -535,7 +537,7 @@ done
 
     # --------- 
     cwd = os.getcwd()
-    sync_path = os.path.join(args.repo_dir, f"sync_wandb_{args.project}_{args.sweep_id}.sbatch")
+    sync_path = os.path.join(args.repo_dir, f"sync_wandb_{safe_project_slug}_{args.sweep_id}.sbatch")
     sync_sbatch = """#!/bin/bash
 #SBATCH -o {out_dir}/wandb_sync_%j.out
 #SBATCH -e {out_dir}/wandb_sync_%j.err
@@ -608,7 +610,7 @@ sync_finished () {{
   }} | xargs -r -n 1 -P {max_parallel_sync} bash -c '
     d="$1"
     sleep $((RANDOM % 10))   # jitter 0–9 sec
-    wandb sync --project {project} "$d" 2>&1 &&
+    wandb sync --project {quoted_project} "$d" 2>&1 &&
       touch "$d/.synced" || true
   ' _
 }}
@@ -623,7 +625,7 @@ sync_final () {{
     xargs -0 -n 1 -P {max_parallel_sync} bash -c '
       d="$1"
       sleep $((RANDOM % 10))   # optional jitter
-      wandb sync --ignore --project {project} "$d" 2>&1 || true
+      wandb sync --ignore --project {quoted_project} "$d" 2>&1 || true
     ' _
 }}
 
@@ -645,6 +647,7 @@ echo "[syncer] done" >&2
            out_dir=args.out_dir,
            entity=args.entity,
            project=args.project,
+           quoted_project=quoted_project,
            sweep_id=args.sweep_id,
            max_parallel_sync=args.max_parallel_sync,
            wandb_offline_dir=args.wandb_offline_dir,
