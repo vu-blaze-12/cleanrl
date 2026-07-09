@@ -42,6 +42,8 @@ class Args:
     """Optional W&B baseline project for average percent improvement reporting."""
     cache_dir: str = "analysis_cache"
     """Directory for cached W&B run metadata."""
+    output_dir: str = "analysis_outputs"
+    """Directory for CSV outputs with full TOPSIS results."""
 
 
 def _normalize_scalar_for_parquet(value):
@@ -233,6 +235,55 @@ def print_top_stats(
     print("-" * 35)
 
 
+def save_analysis_outputs(
+    filtered: pd.DataFrame,
+    group_cols: List[str],
+    group_key: str,
+    metric_col: str,
+    output_dir: str,
+) -> None:
+    os.makedirs(output_dir, exist_ok=True)
+    group_summary = (
+        filtered.groupby(group_key)
+        .agg(
+            successful_metric_rows=(metric_col, "size"),
+            mean_running_reward=(metric_col, "mean"),
+            std_running_reward=(metric_col, "std"),
+            mean_quantile_reward=("quantile_reward2", "mean"),
+            score_topsis=("score_topsis", "first"),
+        )
+        .reset_index()
+    )
+    group_params = filtered.groupby(group_key)[group_cols].first().reset_index()
+    group_summary = group_params.merge(group_summary, on=group_key, how="left")
+    group_summary = group_summary.sort_values("score_topsis", ascending=False)
+
+    per_env = (
+        filtered.groupby([group_key, *group_cols, "env_id"])[metric_col]
+        .agg(["mean", "std", "count"])
+        .reset_index()
+        .rename(
+            columns={
+                "mean": "mean_running_reward",
+                "std": "std_running_reward",
+                "count": "successful_metric_rows",
+            }
+        )
+    )
+    per_env = per_env.merge(
+        group_summary[[group_key, "score_topsis", "mean_quantile_reward"]],
+        on=group_key,
+        how="left",
+    ).sort_values(["score_topsis", group_key, "env_id"], ascending=[False, True, True])
+
+    summary_path = os.path.join(output_dir, "ppo_mujoco_topsis_group_summary.csv")
+    per_env_path = os.path.join(output_dir, "ppo_mujoco_topsis_per_env.csv")
+    group_summary.to_csv(summary_path, index=False)
+    per_env.to_csv(per_env_path, index=False)
+    print(f"\nSaved full group summary CSV: {summary_path}")
+    print(f"Saved per-env stats CSV: {per_env_path}")
+
+
 def main():
     args = tyro.cli(Args)
     envs = [env.strip() for env in args.envs.split(",") if env.strip()]
@@ -291,6 +342,7 @@ def main():
         on=group_key,
         how="left",
     )
+    save_analysis_outputs(filtered, group_cols, group_key, metric_col, args.output_dir)
 
     print_top_stats(
         filtered,

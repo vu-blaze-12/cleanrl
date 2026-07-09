@@ -519,7 +519,7 @@ done
     sweep_id=args.sweep_id,
     array_spec=array_spec,
     jobs_per_task=args.jobs_per_agent,
-    hours=int(12 * args.jobs_per_agent),
+    hours=int(2 * args.jobs_per_agent),
     cmd_file_abs=cmd_text_path_abs,
     total_jobs=total_jobs,
     project=args.project,
