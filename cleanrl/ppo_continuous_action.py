@@ -41,6 +41,8 @@ class Args:
     """the entity (team) of wandb's project"""
     wandb_group: str = ""
     """the wandb group name"""
+    wandb_sync_tensorboard: bool = False
+    """whether to sync tensorboard logs to wandb; direct wandb logging uses global_step either way"""
     config_path: str = ""
     """path to the sweep config used for this run"""
     log_dir: str = "runs"
@@ -200,21 +202,36 @@ if __name__ == "__main__":
     args.batch_size = int(args.num_envs * args.num_steps)
     args.minibatch_size = int(args.batch_size // args.num_minibatches)
     args.num_iterations = args.total_timesteps // args.batch_size
+    args.hp_args = (
+        f"state_dependent_log_std={args.state_dependent_log_std},"
+        f"gae_lambda={args.gae_lambda},"
+        f"clip_coef={args.clip_coef},"
+        f"log_std_min={args.log_std_min},"
+        f"max_grad_norm={args.max_grad_norm},"
+        f"learning_rate={args.learning_rate},"
+        f"anneal_lr={args.anneal_lr},"
+        f"total_timesteps={args.total_timesteps}"
+    )
     run_name = f"{args.env_id}__{args.exp_name}__{args.seed}__{int(time.time())}"
     run_dir = os.path.join(args.log_dir, run_name)
+    wandb_run = None
     if args.track:
         import wandb
 
-        wandb.init(
+        wandb_run = wandb.init(
             project=args.wandb_project_name,
             entity=args.wandb_entity,
-            sync_tensorboard=True,
+            sync_tensorboard=args.wandb_sync_tensorboard,
             config=vars(args),
             name=run_name,
             group=args.wandb_group or None,
             monitor_gym=True,
             save_code=True,
         )
+        wandb.define_metric("global_step")
+        wandb.define_metric("charts/*", step_metric="global_step")
+        wandb.define_metric("losses/*", step_metric="global_step")
+        wandb.define_metric("eval/*", step_metric="global_step")
     writer = SummaryWriter(run_dir)
     writer.add_text(
         "hyperparameters",
@@ -320,6 +337,16 @@ if __name__ == "__main__":
                     writer.add_scalar("charts/episodic_return", episodic_return, global_step)
                     writer.add_scalar("charts/running_reward", running_reward, global_step)
                     writer.add_scalar("charts/episodic_length", episodic_length, global_step)
+                    if wandb_run is not None:
+                        wandb.log(
+                            {
+                                "global_step": global_step,
+                                "charts/episodic_return": float(episodic_return),
+                                "charts/running_reward": float(running_reward),
+                                "charts/episodic_length": float(episodic_length),
+                            },
+                            step=global_step,
+                        )
 
         # bootstrap value if not done
         with torch.no_grad():
@@ -422,6 +449,22 @@ if __name__ == "__main__":
         writer.add_scalar("losses/explained_variance", explained_var, global_step)
         print("SPS:", int(global_step / (time.time() - start_time)))
         writer.add_scalar("charts/SPS", int(global_step / (time.time() - start_time)), global_step)
+        if wandb_run is not None:
+            wandb.log(
+                {
+                    "global_step": global_step,
+                    "charts/learning_rate": optimizer.param_groups[0]["lr"],
+                    "losses/value_loss": v_loss.item(),
+                    "losses/policy_loss": pg_loss.item(),
+                    "losses/entropy": entropy_loss.item(),
+                    "losses/old_approx_kl": old_approx_kl.item(),
+                    "losses/approx_kl": approx_kl.item(),
+                    "losses/clipfrac": float(np.mean(clipfracs)),
+                    "losses/explained_variance": explained_var,
+                    "charts/SPS": int(global_step / (time.time() - start_time)),
+                },
+                step=global_step,
+            )
 
     if args.save_model:
         model_path = os.path.join(run_dir, f"{args.exp_name}.cleanrl_model")
@@ -450,4 +493,8 @@ if __name__ == "__main__":
             push_to_hub(args, episodic_returns, repo_id, "PPO", run_dir, f"videos/{run_name}-eval")
 
     envs.close()
+    if wandb_run is not None:
+        wandb.log({"global_step": global_step, "charts/final_global_step": global_step}, step=global_step)
     writer.close()
+    if args.track:
+        wandb.finish()

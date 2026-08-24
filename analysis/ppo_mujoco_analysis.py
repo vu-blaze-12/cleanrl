@@ -249,6 +249,8 @@ def save_analysis_outputs(
             successful_metric_rows=(metric_col, "size"),
             mean_running_reward=(metric_col, "mean"),
             std_running_reward=(metric_col, "std"),
+            min_running_reward=(metric_col, "min"),
+            max_running_reward=(metric_col, "max"),
             mean_quantile_reward=("quantile_reward2", "mean"),
             score_topsis=("score_topsis", "first"),
         )
@@ -260,12 +262,14 @@ def save_analysis_outputs(
 
     per_env = (
         filtered.groupby([group_key, *group_cols, "env_id"])[metric_col]
-        .agg(["mean", "std", "count"])
+        .agg(["mean", "std", "min", "max", "count"])
         .reset_index()
         .rename(
             columns={
                 "mean": "mean_running_reward",
                 "std": "std_running_reward",
+                "min": "min_running_reward",
+                "max": "max_running_reward",
                 "count": "successful_metric_rows",
             }
         )

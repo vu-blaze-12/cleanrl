@@ -1,0 +1,46 @@
+description: Final fixed PPO MuJoCo state-dependent vs state-independent runs at 10M timesteps with explicit W&B global_step logging
+
+# Training script to run (relative to repo root)
+program: cleanrl/ppo_continuous_action.py
+
+mail_user: ""
+mail_type: "BEGIN,END,FAIL"
+
+parameters:
+  # 6 MuJoCo v5 continuous control envs (exclude Pusher and InvertedPendulum)
+  env_id:
+    values:
+      - "Ant-v5"
+      - "HalfCheetah-v5"
+      - "Hopper-v5"
+      - "Walker2d-v5"
+      - "Humanoid-v5"
+      - "HumanoidStandup-v5"
+
+  seed:
+    values: [5, 6, 10, 11, 15, 16, 20, 21, 25, 26, 30, 31, 35, 36, 40, 41, 45, 46, 50, 51]
+
+  state_dependent_log_std:
+    values: [true, false]
+  log_std_min:
+    values: [-1.5, -5.0]
+
+  total_timesteps:
+    values: [10000000]
+  gae_lambda:
+    values: [0.85]
+  anneal_lr:
+    values: [true]
+  clip_coef:
+    values: [0.1]
+
+  # Keep default learning_rate from cleanrl/ppo_continuous_action.py.
+  wandb_project_name:
+    values: ["final fixed MuJoCo runs"]
+
+constraints:
+  # State-dependent uses the tuned lower bound; state-independent keeps the dummy value.
+  - state_dependent_log_std: true
+    log_std_min: -5.0
+  - state_dependent_log_std: false
+    log_std_min: -1.5

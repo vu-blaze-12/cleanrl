@@ -1,0 +1,251 @@
+\documentclass[11pt]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath, amssymb}
+\usepackage{booktabs}
+\usepackage{hyperref}
+
+\title{State-Dependent Log Standard Deviation in PPO}
+\author{Viraj Singh}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\section{Goal}
+
+We study whether PPO with a state-dependent policy log standard deviation improves performance on continuous-control MuJoCo tasks compared with the standard state-independent log standard deviation parameterization.
+
+The main question is:
+\[
+\text{Does tuning the lower bound of a state-dependent } \log \sigma_\theta(s)
+\text{ improve PPO performance?}
+\]
+
+\section{PPO Policy Parameterization}
+
+For continuous actions, PPO uses a diagonal Gaussian policy:
+\[
+\pi_\theta(a \mid s) = \mathcal{N}\left(\mu_\theta(s), \operatorname{diag}(\sigma_\theta(s)^2)\right).
+\]
+
+The actor mean network is shared across the variants:
+\[
+h_\theta(s) = \tanh\left(W_2 \tanh(W_1 s + b_1) + b_2\right),
+\]
+\[
+\mu_\theta(s) = W_\mu h_\theta(s) + b_\mu.
+\]
+
+\section{State-Independent Log Standard Deviation}
+
+The CleanRL baseline uses a global learned parameter for log standard deviation:
+\[
+\log \sigma_\theta(s) = \ell,
+\]
+where
+\[
+\ell \in \mathbb{R}^{d_a}
+\]
+is independent of the observation \(s\). This means every state uses the same exploration scale for each action dimension.
+
+\section{State-Dependent Log Standard Deviation}
+
+In the state-dependent variant, the log standard deviation is predicted from the policy hidden state:
+\[
+z_\theta(s) = W_\sigma h_\theta(s) + b_\sigma.
+\]
+
+We then bound the predicted log standard deviation using a tanh transform:
+\[
+\log \sigma_\theta(s)
+= L_{\min}
++ \frac{1}{2}\left(L_{\max} - L_{\min}\right)
+\left(\tanh(z_\theta(s)) + 1\right).
+\]
+
+Here:
+\[
+L_{\min} = \texttt{log\_std\_min}
+\]
+is swept as a hyperparameter, and
+\[
+L_{\max} = \log(0.8 \cdot \text{action scale})
+\]
+is based on the environment action bounds.
+
+This guarantees:
+\[
+L_{\min} \leq \log \sigma_\theta(s) \leq L_{\max}.
+\]
+
+\section{PPO Objective}
+
+For each update, PPO optimizes the clipped surrogate objective:
+\[
+L^{\text{CLIP}}(\theta)
+=
+\mathbb{E}_t
+\left[
+\min
+\left(
+r_t(\theta)\hat{A}_t,
+\operatorname{clip}
+\left(
+r_t(\theta),
+1-\epsilon,
+1+\epsilon
+\right)
+\hat{A}_t
+\right)
+\right],
+\]
+where
+\[
+r_t(\theta)
+=
+\frac{\pi_\theta(a_t \mid s_t)}
+{\pi_{\theta_{\text{old}}}(a_t \mid s_t)}
+\]
+and \(\epsilon = \texttt{clip\_coef}\).
+
+Advantages are computed with GAE:
+\[
+\hat{A}_t
+=
+\sum_{l=0}^{\infty}
+(\gamma \lambda)^l \delta_{t+l},
+\]
+where
+\[
+\delta_t = r_t + \gamma V(s_{t+1}) - V(s_t),
+\]
+and \(\lambda = \texttt{gae\_lambda}\).
+
+\section{Sweep Design}
+
+We run PPO on six MuJoCo environments:
+\[
+\{\text{Ant}, \text{HalfCheetah}, \text{Hopper}, \text{Walker2d},
+\text{Humanoid}, \text{HumanoidStandup}\}.
+\]
+
+For each hyperparameter setting, we run 20 random seeds.
+
+\subsection{State-Dependent Sweep}
+
+The tuned lower-bound sweep uses:
+\[
+\texttt{state\_dependent\_log\_std} = \texttt{True},
+\]
+\[
+\texttt{log\_std\_min} \in \{-1.5, -2.5\},
+\]
+\[
+\texttt{clip\_coef} \in \{0.1, 0.2, 0.5, 0.8\},
+\]
+\[
+\texttt{gae\_lambda} \in \{0.85, 0.9, 0.95\}.
+\]
+
+\subsection{State-Independent Baseline}
+
+The state-independent baseline uses:
+\[
+\texttt{state\_dependent\_log\_std} = \texttt{False}.
+\]
+
+Since \(\texttt{log\_std\_min}\) is irrelevant for this parameterization, it is fixed to a dummy value:
+\[
+\texttt{log\_std\_min} = -5.0.
+\]
+
+The baseline sweeps:
+\[
+\texttt{clip\_coef} \in \{0.1, 0.2, 0.5, 0.8\},
+\]
+\[
+\texttt{gae\_lambda} \in \{0.85, 0.9, 0.95\}.
+\]
+
+\section{TOPSIS Ranking}
+
+To rank hyperparameter groups across environments, we use TOPSIS.
+
+First, for each run we normalize returns within each environment using quantiles:
+\[
+q(s) =
+\begin{cases}
+-1, & R < Q_{0.05},\\
+1, & R \geq Q_{0.95},\\
+\frac{R - Q_{0.05}}{Q_{0.95} - Q_{0.05}}, & \text{otherwise}.
+\end{cases}
+\]
+
+For each hyperparameter group \(g\) and environment \(e\), we compute the mean normalized score:
+\[
+x_{g,e} = \mathbb{E}[q(R) \mid g, e].
+\]
+
+We shift scores into \([0,1]\):
+\[
+y_{g,e} = \frac{x_{g,e} + 1}{2}.
+\]
+
+The ideal point is:
+\[
+y^+ = (1,1,\ldots,1),
+\]
+and the negative ideal point is:
+\[
+y^- = (0,0,\ldots,0).
+\]
+
+With equal environment weights \(w_e = 1 / |\mathcal{E}|\), the distances are:
+\[
+D_g^+ =
+\sqrt{
+\sum_{e \in \mathcal{E}}
+w_e (1 - y_{g,e})^2
+},
+\]
+\[
+D_g^- =
+\sqrt{
+\sum_{e \in \mathcal{E}}
+w_e y_{g,e}^2
+}.
+\]
+
+The TOPSIS score is:
+\[
+\operatorname{TOPSIS}(g)
+=
+\frac{D_g^-}{D_g^+ + D_g^-}.
+\]
+
+Higher values are better.
+
+\section{Preliminary Findings}
+
+Earlier sweeps showed:
+\[
+\texttt{clip\_coef}=0.2
+\]
+performed better than larger values, and the performance trend was monotone as \(\texttt{clip\_coef}\) decreased. This motivated testing:
+\[
+\texttt{clip\_coef}=0.1.
+\]
+
+The best state-dependent lower bound in the intermediate sweep was:
+\[
+\texttt{log\_std\_min}=-1.5,
+\]
+with \(-2.5\) also performing well.
+
+The current follow-up sweep tests whether these tuned state-dependent settings continue to outperform the state-independent baseline under the new W\&B project:
+\[
+\texttt{state dependent log-std tuned lower-bound}.
+\]
+
+\end{document}

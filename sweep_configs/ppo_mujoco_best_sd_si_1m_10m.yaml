@@ -1,0 +1,60 @@
+description: PPO MuJoCo best state-dependent and state-independent configs at 1M and 10M timesteps; selected by prior mean quantile reward
+
+# Training script to run (relative to repo root)
+program: cleanrl/ppo_continuous_action.py
+
+mail_user: ""
+mail_type: "BEGIN,END,FAIL"
+
+parameters:
+  # 6 MuJoCo v5 continuous control envs (exclude Pusher and InvertedPendulum)
+  env_id:
+    values:
+      - "Ant-v5"
+      - "HalfCheetah-v5"
+      - "Hopper-v5"
+      - "Walker2d-v5"
+      - "Humanoid-v5"
+      - "HumanoidStandup-v5"
+
+  seed:
+    values: [5, 6, 10, 11, 15, 16, 20, 21, 25, 26, 30, 31, 35, 36, 40, 41, 45, 46, 50, 51]
+
+  # Keep no advantage normalization to match the prior sweep setup.
+  norm_adv:
+    values: [false]
+
+  # Best prior configs by mean_quantile_reward:
+  # - state-dependent: gae=0.85, clip=0.1, log_std_min=-1.5, max_grad_norm=1e9
+  #   selected from the 6M group, then rerun at 1M and 10M.
+  # - state-independent: gae=0.85, clip=0.1, log_std_min=-5.0, max_grad_norm=1e9
+  #   selected from the 10M group, then rerun at 1M and 10M.
+  state_dependent_log_std:
+    values: [true, false]
+  total_timesteps:
+    values: [1000000, 10000000]
+  gae_lambda:
+    values: [0.85]
+  clip_coef:
+    values: [0.1]
+  log_std_min:
+    values: [-1.5, -5.0]
+  max_grad_norm:
+    values: [1_000_000_000.0]
+
+  # Keep other key training defaults fixed/explicit for reproducibility.
+  learning_rate:
+    values: [2e-4]
+  anneal_lr:
+    values: [false]
+  clip_vloss:
+    values: [true]
+  wandb_project_name:
+    values: ["state dependent and state independent best runs"]
+
+constraints:
+  # State-dependent uses the tuned lower bound; state-independent keeps the dummy value.
+  - state_dependent_log_std: true
+    log_std_min: -5.0
+  - state_dependent_log_std: false
+    log_std_min: -1.5

@@ -59,8 +59,14 @@ class Args:
     """Optional Slurm generic resources, e.g. gpu:1."""
     gpus_per_node: str = ""
     """Optional Slurm GPUs per node value, e.g. 1."""
+    mem: str = "1GB"
+    """Slurm memory request for each sweep array task."""
+    sync_mem: str = "2GB"
+    """Slurm memory request for the W&B syncer job."""
 
     jobs_per_agent: int = 1
+    hours: int = 0
+    """Slurm walltime in hours. If 0, use the legacy default of 12 * jobs_per_agent."""
     max_parallel_jobs: int = 0
     """If > 0, limit the number of simultaneously running array tasks."""
     max_parallel_sync: int = 48 
@@ -438,6 +444,8 @@ def main():
   fi
 """
     sbatch_path = os.path.join(args.repo_dir, f"run_sweep_{safe_project_slug}_{args.sweep_id}.sbatch")
+    walltime_hours = args.hours if args.hours > 0 else int(12 * args.jobs_per_agent)
+
     sbatch = """#!/bin/bash
 #SBATCH -o /dev/null
 #SBATCH -e {out_dir}/%A_%a.err
@@ -445,7 +453,7 @@ def main():
 #SBATCH --time={hours}:00:00
 #SBATCH --partition={partition}
 {account_directive}{gres_directive}{gpus_per_node_directive}#SBATCH --array={array_spec}
-#SBATCH --mem=4GB
+#SBATCH --mem={mem}
 #SBATCH --nodes=1
 #SBATCH --cpus-per-task=1
 
@@ -519,7 +527,7 @@ done
     sweep_id=args.sweep_id,
     array_spec=array_spec,
     jobs_per_task=args.jobs_per_agent,
-    hours=int(2 * args.jobs_per_agent),
+    hours=walltime_hours,
     cmd_file_abs=cmd_text_path_abs,
     total_jobs=total_jobs,
     project=args.project,
@@ -528,6 +536,7 @@ done
     account_directive=account_directive,
     gres_directive=gres_directive,
     gpus_per_node_directive=gpus_per_node_directive,
+    mem=args.mem,
     job_sync_block=job_sync_block
 )
 
@@ -543,7 +552,7 @@ done
 #SBATCH -e {out_dir}/wandb_sync_%j.err
 #SBATCH --time=48:00:00
 #SBATCH --partition={partition}
-{account_directive}#SBATCH --mem=16GB
+{account_directive}#SBATCH --mem={sync_mem}
 #SBATCH --nodes=1
 #SBATCH --cpus-per-task=12
 {sync_mail_directives}
@@ -653,6 +662,7 @@ echo "[syncer] done" >&2
            wandb_offline_dir=args.wandb_offline_dir,
            conda_sh=args.conda_sh,
            conda_env=args.conda_env,
+           sync_mem=args.sync_mem,
            sync_mail_directives=sync_mail_directives,
            account_directive=account_directive,
            partition=args.partition

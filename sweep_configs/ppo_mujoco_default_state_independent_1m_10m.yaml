@@ -1,0 +1,35 @@
+description: PPO MuJoCo default state-independent baseline at 1M and 10M timesteps on 6 MuJoCo envs x 20 seeds
+
+# Training script to run (relative to repo root)
+program: cleanrl/ppo_continuous_action.py
+
+mail_user: ""
+mail_type: "BEGIN,END,FAIL"
+
+parameters:
+  # 6 MuJoCo v5 continuous control envs (exclude Pusher and InvertedPendulum)
+  env_id:
+    values:
+      - "Ant-v5"
+      - "HalfCheetah-v5"
+      - "Hopper-v5"
+      - "Walker2d-v5"
+      - "Humanoid-v5"
+      - "HumanoidStandup-v5"
+
+  seed:
+    values: [5, 6, 10, 11, 15, 16, 20, 21, 25, 26, 30, 31, 35, 36, 40, 41, 45, 46, 50, 51]
+
+  # Default PPO settings from cleanrl/ppo_continuous_action.py, except force
+  # state-independent log std and sweep the two requested training budgets.
+  state_dependent_log_std:
+    values: [false]
+  total_timesteps:
+    values: [1000000, 10000000]
+
+  # Keep the default dummy value for state-independent mode.
+  log_std_min:
+    values: [-5.0]
+
+  wandb_project_name:
+    values: ["state dependent and state independent best runs"]

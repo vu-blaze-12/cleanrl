@@ -1,0 +1,80 @@
+description: PPO MuJoCo Q-critic fixed follow-up; clip_coef=0.1, return_lambda=0.85, state-dependent log_std_min=-1.5 on 6 MuJoCo envs x 20 seeds
+
+program: cleanrl/ppo_q_critic_continuous_action.py
+
+mail_user: ""
+mail_type: "BEGIN,END,FAIL"
+
+parameters:
+  env_id:
+    values:
+      - "Ant-v5"
+      - "HalfCheetah-v5"
+      - "Hopper-v5"
+      - "Walker2d-v5"
+      - "Humanoid-v5"
+      - "HumanoidStandup-v5"
+
+  seed:
+    values: [5, 6, 10, 11, 15, 16, 20, 21, 25, 26, 30, 31, 35, 36, 40, 41, 45, 46, 50, 51]
+
+  # One canonical return estimator for each critic family.
+  critic_type:
+    values: ["vf", "qf", "q_avg_reg", "q_expected_reg"]
+  return_type:
+    values: ["gae", "expected_sarsa", "expected_sarsa_boosting"]
+  q_reg_coef:
+    values: [0.0, 0.1]
+  adv_base_pi:
+    values: ["old"]
+  q_mc_samples:
+    values: [4]
+
+  # Fixed follow-up values requested by Nianli.
+  state_dependent_log_std:
+    values: [true, false]
+  log_std_min:
+    values: [-1.5, -5.0]
+  return_lambda:
+    values: [0.85]
+  clip_coef:
+    values: [0.1]
+
+  total_timesteps:
+    values: [10000000]
+  learning_rate:
+    values: [3e-4]
+  anneal_lr:
+    values: [true]
+  norm_adv:
+    values: [true]
+  max_grad_norm:
+    values: [0.5]
+  clip_vloss:
+    values: [true]
+
+  wandb_project_name:
+    values: ["q critic log std fixed followup"]
+
+constraints:
+  # Pair each critic with the intended estimator to avoid invalid/noisy cross-products.
+  - critic_type: "vf"
+    return_type: ["expected_sarsa", "expected_sarsa_boosting"]
+  - critic_type: "qf"
+    return_type: ["gae", "expected_sarsa_boosting"]
+  - critic_type: "q_avg_reg"
+    return_type: ["gae", "expected_sarsa_boosting"]
+  - critic_type: "q_expected_reg"
+    return_type: ["gae", "expected_sarsa"]
+
+  # Regularization coefficient only applies to the regularized Q critics.
+  - critic_type: ["vf", "qf"]
+    q_reg_coef: [0.1]
+  - critic_type: ["q_avg_reg", "q_expected_reg"]
+    q_reg_coef: [0.0]
+
+  # log_std_min is ignored for state-independent log std, so use -5.0 as the canonical placeholder.
+  - state_dependent_log_std: true
+    log_std_min: [-5.0]
+  - state_dependent_log_std: false
+    log_std_min: [-1.5]
