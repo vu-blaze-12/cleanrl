@@ -27,23 +27,19 @@ def _default_scratch_base() -> str:
     if configured:
         return configured
 
-    cluster_lab_dir = "/n/netscratch/kdbrantley_lab/Lab"
-    if os.path.isdir(cluster_lab_dir) and os.access(cluster_lab_dir, os.W_OK):
-        return os.path.join(cluster_lab_dir, _default_cluster_user())
-
     return os.path.join(os.getcwd(), "sweep_local")
 
 
 @dataclass
 class Args:
-    sweep_yaml: str = "sweep_configs/rda_mujoco_0.8_scale_no_advnorm_no_gradclip.yaml"
+    sweep_yaml: str = "sweep_configs/ppo_mujoco_best_sd_si_1m_10m.yaml"
     
     repo_dir: str = ""
     # where to write slurm stdout/err + any relative artifacts (videos/, etc).
     # `main()` will append `sweep_<id>/`.
     out_dir: str = os.path.join(_default_scratch_base(), "cleanrl_output")
     uv_cache: str = os.path.join("/tmp", _default_cluster_user(), "uv-cache")
-    # conda activation (matches the pattern you use in rda_atari_sweep.py)
+    # conda activation
     conda_sh: str = "/n/sw/Mambaforge-23.11.0-0/etc/profile.d/conda.sh"
     conda_env: str = "cleanrl"
     
@@ -85,6 +81,9 @@ class Args:
     mail_user: str = ""
     mail_type: str = "BEGIN,END,FAIL"
     dry_run: bool = False
+    no_syncer: bool = False
+    """Submit only the run array (no central W&B syncer job and no dependency on it). Each run
+    still syncs itself when it finishes; use `wandb sync` afterwards for any that failed."""
     n_trials: Optional[int] = None
     """If set, randomly sample this many configs from the grid instead of full grid search."""
     max_trials: int = 9999
@@ -627,7 +626,7 @@ sync_finished () {{
 # Force sync *everything*, ignoring previously synced flags/renaming
 #sync_final () {{
 #  find "$SYNC_DIR" -type f -name 'run-*.wandb' -print0 | \
-#    xargs -0 -n 1 -P 1 uv --cache-dir /tmp/kdbrantley/uv-cache run wandb sync --ignore || true
+#    xargs -0 -n 1 -P 1 uv --cache-dir /tmp/uv-cache run wandb sync --ignore || true
 #}}
 sync_final () {{
   find "$SYNC_DIR" -type f -name 'run-*.wandb' -print0 | \
@@ -671,6 +670,11 @@ echo "[syncer] done" >&2
     with open(sync_path, "w") as f:
         f.write(sync_sbatch)
     os.chmod(sync_path, 0o755)
+
+    if args.no_syncer:
+        array_jobid = _submit_sbatch(sbatch_path)
+        print(f"Submitted array job: {array_jobid} (no syncer)")
+        return
 
     array_jobid = _submit_sbatch(
         sbatch_path ,

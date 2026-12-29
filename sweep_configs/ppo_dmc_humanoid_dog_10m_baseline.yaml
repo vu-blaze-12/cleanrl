@@ -1,0 +1,90 @@
+description: >
+  PPO on the DeepMind Control humanoid and dog tasks, ~10M steps, 5 seeds.
+  Two configs:
+    - CleanRL default: state-independent log std, GAE 0.95, clip 0.2, grad clip 0.5,
+      lr 3e-4 annealed, advantage normalization on
+    - best MuJoCo config: state-dependent log std (log_std_min -1.5), GAE 0.85, clip 0.1,
+      no grad clip, lr 2e-4 constant, no advantage normalization
+  2 configs x 8 tasks x 5 seeds = 80 runs.
+
+program: cleanrl/ppo_continuous_action.py
+
+mail_user: ""
+mail_type: "BEGIN,END,FAIL"
+
+parameters:
+  env_id:
+    values:
+      - "dm_control/humanoid-stand-v0"
+      - "dm_control/humanoid-walk-v0"
+      - "dm_control/humanoid-run-v0"
+      - "dm_control/dog-stand-v0"
+      - "dm_control/dog-walk-v0"
+      - "dm_control/dog-trot-v0"
+      - "dm_control/dog-run-v0"
+      - "dm_control/dog-fetch-v0"
+
+  seed:
+    values: [55, 56, 60, 61, 65]
+
+  # 4883 PPO iterations of 2048 steps.
+  total_timesteps:
+    values: [10000384]
+
+  # The two configs are selected by state_dependent_log_std; constraints below drop the cross-terms.
+  state_dependent_log_std:
+    values: [false, true]
+  gae_lambda:
+    values: [0.95, 0.85]
+  clip_coef:
+    values: [0.2, 0.1]
+  log_std_min:
+    values: [-5.0, -1.5]
+  max_grad_norm:
+    values: [0.5, 1_000_000_000.0]
+  learning_rate:
+    values: [3e-4, 2e-4]
+  anneal_lr:
+    values: [true, false]
+  norm_adv:
+    values: [true, false]
+
+  clip_vloss:
+    values: [true]
+  cuda:
+    values: [false]
+
+  wandb_project_name:
+    values: ["ppo dmc humanoid dog 10M"]
+
+constraints:
+  # CleanRL default (state-independent) keeps only its own values...
+  - state_dependent_log_std: false
+    gae_lambda: [0.85]
+  - state_dependent_log_std: false
+    clip_coef: [0.1]
+  - state_dependent_log_std: false
+    log_std_min: [-1.5]
+  - state_dependent_log_std: false
+    max_grad_norm: [1_000_000_000.0]
+  - state_dependent_log_std: false
+    learning_rate: [2e-4]
+  - state_dependent_log_std: false
+    anneal_lr: [false]
+  - state_dependent_log_std: false
+    norm_adv: [false]
+  # ...and so does the best MuJoCo config (state-dependent).
+  - state_dependent_log_std: true
+    gae_lambda: [0.95]
+  - state_dependent_log_std: true
+    clip_coef: [0.2]
+  - state_dependent_log_std: true
+    log_std_min: [-5.0]
+  - state_dependent_log_std: true
+    max_grad_norm: [0.5]
+  - state_dependent_log_std: true
+    learning_rate: [3e-4]
+  - state_dependent_log_std: true
+    anneal_lr: [true]
+  - state_dependent_log_std: true
+    norm_adv: [true]
