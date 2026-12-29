@@ -37,11 +37,10 @@ else
 fi
 
 CLUSTER_USER="${SLURM_JOB_USER:-${USER:-viraj}}"
-CLUSTER_LAB_DIR="/n/netscratch/kdbrantley_lab/Lab"
 if [[ -n "${SWEEP_BASE:-}" ]]; then
   :
-elif [[ -d "${CLUSTER_LAB_DIR}" && -w "${CLUSTER_LAB_DIR}" ]]; then
-  SWEEP_BASE="${CLUSTER_LAB_DIR}/${CLUSTER_USER}"
+elif [[ -n "${CLEANRL_SWEEP_BASE:-}" ]]; then
+  SWEEP_BASE="${CLEANRL_SWEEP_BASE}"
 else
   SWEEP_BASE="${REPO_DIR}/sweep_local"
 fi

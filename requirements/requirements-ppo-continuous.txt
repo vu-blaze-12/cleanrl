@@ -1,0 +1,17 @@
+# For cleanrl/ppo_continuous_action.py and cleanrl/ppo_q_critic_continuous_action.py on this branch.
+# These need Gymnasium 1.x, while pyproject.toml pins 0.29.1 for the original CleanRL scripts.
+# Use a separate environment. Tested with Python 3.10.
+gymnasium[mujoco]==1.4.0
+shimmy==2.0.1
+dm_control==1.0.50
+torch==2.14.1
+numpy==2.2.6
+tyro==1.0.17
+tqdm
+tensorboard==2.22.0
+wandb==0.32.0
+# Sweep launcher and analysis scripts
+pyyaml==6.0.5
+pandas==2.3.3
+openpyxl==3.1.5
+matplotlib==3.10.9

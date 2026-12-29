@@ -1,3 +1,64 @@
+# State-dependent exploration in PPO
+
+*Viraj Singh. This is a research fork of [CleanRL](https://github.com/vwxyzjn/cleanrl). The original README follows [below](#cleanrl-clean-implementation-of-rl-algorithms).*
+
+PPO for continuous control usually learns one log standard deviation per action dimension and uses it in every state. This branch lets the policy predict it from the observation instead, and tests whether that helps on MuJoCo.
+
+## What I changed
+
+- **State-dependent log std** in [`ppo_continuous_action.py`](cleanrl/ppo_continuous_action.py): a linear head on the actor's hidden layer predicts the log std, bounded by a tanh between `--log-std-min` and log(0.8 × action scale). `--no-state-dependent-log-std` gives the CleanRL parameterization.
+- **GAE at time limits**: when an episode is cut off by the time limit, GAE bootstraps from the value of the true last observation. `--no-bootstrap-gae` turns this off.
+- **Q-critic variants** in [`ppo_q_critic_continuous_action.py`](cleanrl/ppo_q_critic_continuous_action.py): action-value critics with Expected SARSA(λ) returns.
+- **Gymnasium 1.x support**, partly ported from [CleanRL PR #516](https://github.com/vwxyzjn/cleanrl/pull/516).
+- **Sweeps and analysis**: YAML configs in [`sweep_configs/`](sweep_configs), a Slurm and Weights & Biases launcher, and per-environment quantile and TOPSIS ranking in [`analysis/`](analysis).
+
+## Results
+
+Final running return, mean ± standard deviation over 20 seeds. Each column is the configuration selected for that parameterization in earlier sweeps, and the higher mean is in bold.
+
+| Environment | 1M steps, state-independent | 1M steps, state-dependent | 10M steps, state-independent | 10M steps, state-dependent |
+|---|---|---|---|---|
+| Ant-v5 | 1307 ± 173 | **1670 ± 208** | 3164 ± 551 | **3179 ± 538** |
+| HalfCheetah-v5 | 1662 ± 363 | **5067 ± 1258** | 3439 ± 2064 | **9016 ± 1089** |
+| Hopper-v5 | **2350 ± 498** | 2303 ± 478 | **1925 ± 782** | 1659 ± 217 |
+| Humanoid-v5 | 1414 ± 493 | **2324 ± 574** | 3385 ± 612 | **3403 ± 561** |
+| HumanoidStandup-v5 | 155270 ± 13675 | **155749 ± 8950** | **189868 ± 34208** | 155708 ± 23142 |
+| Walker2d-v5 | 3139 ± 1067 | **3576 ± 644** | 3663 ± 943 | **4441 ± 1164** |
+| **Mean quantile score** | 0.165 | **0.417** | 0.517 | **0.591** |
+
+- The gain is largest at 1M steps. At 10M steps it comes mostly from HalfCheetah and Walker2d. Ant and Humanoid are effectively tied, and the state-independent policy is better on Hopper and HumanoidStandup.
+- The state-dependent policy also has a floor on its log std (`log_std_min = -1.5`), and the state-independent baseline has none. This comparison doesn't separate the effect of the floor from the effect of state dependence.
+- In the 10M-step critic sweep, the best Q-critic configuration scored about the same as the best value-function one (0.794 and 0.800 mean quantile score).
+
+Quantile scores are normalized within each sweep, so they can't be compared between sweeps. The numbers are in [`analysis_outputs/`](analysis_outputs), and the method is in [`docs/state_dependent_log_std_analysis.tex`](docs/state_dependent_log_std_analysis.tex).
+
+## Run it
+
+These scripts need Gymnasium 1.x, while `pyproject.toml` pins 0.29.1 for the original CleanRL scripts, so use a separate environment.
+
+```bash
+git clone https://github.com/vu-blaze-12/cleanrl.git && cd cleanrl
+git checkout viraj-gae
+uv venv --python 3.10 && source .venv/bin/activate
+uv pip install -r requirements/requirements-ppo-continuous.txt
+
+# state-dependent log std
+python cleanrl/ppo_continuous_action.py --env-id HalfCheetah-v5 --log-std-min -1.5 --no-track
+
+# state-independent baseline
+python cleanrl/ppo_continuous_action.py --env-id HalfCheetah-v5 --no-state-dependent-log-std --no-track
+```
+
+Remove `--no-track` to log to Weights & Biases. To write a sweep's commands without submitting it to Slurm:
+
+```bash
+python sweep_configs/make_sweep_sbatch.py --sweep_yaml sweep_configs/ppo_mujoco_best_sd_si_1m_10m.yaml --dry_run
+```
+
+Set `CLEANRL_SWEEP_BASE` to choose where sweep output goes. The Slurm partition and conda path default to Harvard's cluster and can be changed with `--partition` and `--conda_sh`.
+
+---
+
 # CleanRL (Clean Implementation of RL Algorithms)
 
 
